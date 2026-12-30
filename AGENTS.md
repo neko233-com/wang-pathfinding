@@ -1,7 +1,7 @@
 # wang-pathfinding agent guidance
 
 - Load [the repository skill](.agents/skills/wang-pathfinding/SKILL.md) before changing or consuming this library. It contains exact API routing, known bounds, source pin and targeted validation.
-- Follow Wang canonical `const` / `var`, `@Test`, PascalCase names and exact import paths where the current compiler supports them.
+- Follow Wang canonical `const` / `var`, `@Test`, PascalCase names and exact import paths unconditionally; exact case-sensitive filenames and aliases, no legacy fallback.
 - Prefer local incremental checks; reuse the configured shared dependency cache. Keep logs, temporary fixtures and generated build data out of commits. Do not assume authority to contact an external service or push unrelated files.
 - Update the skill when public APIs, failure semantics, dependencies, or verification commands change.
 

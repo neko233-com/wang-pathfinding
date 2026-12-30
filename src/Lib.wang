@@ -1,0 +1,165 @@
+// wang-pathfinding — deterministic 4-neighbour grid A* with Manhattan heuristic.
+
+pub class Grid {
+    Width: int32;
+    Height: int32;
+    Blocked: List<bool>;
+
+    pub fn SetBlocked(x:int32,y:int32,blocked:bool)->void {
+        if (x < 0 || y < 0 || x >= self.Width || y >= self.Height) { return; }
+        const index:int64=(y as int64)*(self.Width as int64)+(x as int64);
+        if (index < self.Blocked.Len()) { self.Blocked.Set(index as int32,blocked); }
+    }
+}
+
+pub class PathResult {
+    Found: bool;
+    Steps: List<int32>;
+    Cost: int32;
+}
+
+pub fn NewGrid(width:int32,height:int32)->Grid { return NewGridWithBudget(width,height,1048576); }
+
+// A configurable logical-cell budget is checked before allocation. Invalid
+// geometry/budget returns an empty invalid grid rather than allocating.
+pub fn NewGridWithBudget(width:int32,height:int32,maxCells:int64)->Grid {
+    const cells:List<bool> = List.New();
+    const count:int64=(width as int64)*(height as int64);
+    if (width <= 0 || height <= 0 || maxCells <= 0 || count > maxCells || count > 2147483647) {
+        return new Grid { Width:0,Height:0,Blocked:cells };
+    }
+    var i:int64=0;
+    while(i<count){cells.Push(false);i+=1;}
+    return new Grid { Width:width,Height:height,Blocked:cells };
+}
+
+fn ValidGrid(g:Grid)->bool {
+    return g.Width>0 && g.Height>0 && (g.Width as int64)*(g.Height as int64)==(g.Blocked.Len() as int64);
+}
+
+pub fn IsBlocked(g: Grid, x: int32, y: int32) -> bool {
+    if (!ValidGrid(g) || x < 0 || y < 0 || x >= g.Width || y >= g.Height) { return true; }
+    return g.Blocked.Get(y * g.Width + x);
+}
+
+fn Abs(v: int32) -> int32 { if (v < 0) { return -v; } return v; }
+
+fn Heuristic(w: int32, a: int32, b: int32) -> int32 {
+    return Abs((a % w) - (b % w)) + Abs((a / w) - (b / w));
+}
+
+// Indexed minimum heap: one live entry per node, decrease-key in O(log V).
+// Score ties use the earlier first insertion, then stable node id.
+class Frontier {
+    Nodes:List<int32>;
+    Positions:List<int32>;
+    Scores:List<int64>;
+    Orders:List<int64>;
+    NextOrder:int64;
+
+    fn Before(lhs:int32,rhs:int32)->bool {
+        const a:int32=self.Nodes.Get(lhs);const b:int32=self.Nodes.Get(rhs);
+        if(self.Scores.Get(a)!=self.Scores.Get(b)){return self.Scores.Get(a)<self.Scores.Get(b);}
+        if(self.Orders.Get(a)!=self.Orders.Get(b)){return self.Orders.Get(a)<self.Orders.Get(b);}
+        return a<b;
+    }
+
+    fn Swap(a:int32,b:int32)->void {
+        const x:int32=self.Nodes.Get(a);const y:int32=self.Nodes.Get(b);
+        self.Nodes.Set(a,y);self.Nodes.Set(b,x);self.Positions.Set(x,b);self.Positions.Set(y,a);
+    }
+
+    pub fn Offer(node:int32,score:int64)->void {
+        var i:int32=self.Positions.Get(node);
+        if(i>=0 && score>=self.Scores.Get(node)){return;}
+        self.Scores.Set(node,score);
+        if(i<0){
+            i=self.Nodes.Len();self.Nodes.Push(node);self.Positions.Set(node,i);
+            self.Orders.Set(node,self.NextOrder);self.NextOrder+=1;
+        }
+        while(i>0){
+            const parent:int32=(i-1)/2;
+            if(!self.Before(i,parent)){return;}
+            self.Swap(i,parent);i=parent;
+        }
+    }
+
+    pub fn Pop()->int32 {
+        const length:int32=self.Nodes.Len();if(length==0){return -1;}
+        const first:int32=self.Nodes.Get(0);const last:int32=self.Nodes.RemoveAt(length-1);
+        self.Positions.Set(first,-1);
+        if(length==1){return first;}
+        self.Nodes.Set(0,last);self.Positions.Set(last,0);
+        var i:int32=0;
+        while(i<self.Nodes.Len()/2){
+            const left:int32=i*2+1;const right:int32=left+1;
+            var best:int32=left;
+            if(right<self.Nodes.Len() && self.Before(right,left)){best=right;}
+            if(!self.Before(best,i)){return first;}
+            self.Swap(i,best);i=best;
+        }
+        return first;
+    }
+}
+
+fn NewFrontier(total:int32)->Frontier {
+    const positions:List<int32> =List.New();const scores:List<int64> =List.New();const orders:List<int64> =List.New();
+    var i:int32=0;
+    while(i<total){positions.Push(-1);scores.Push(0);orders.Push(0);i+=1;}
+    return new Frontier { Nodes:List.New(),Positions:positions,Scores:scores,Orders:orders,NextOrder:0 };
+}
+
+pub fn FindPath(g: Grid, sx: int32, sy: int32, gx: int32, gy: int32) -> PathResult {
+    const empty: List<int32> = List.New();
+    if (IsBlocked(g, sx, sy) || IsBlocked(g, gx, gy)) {
+        return new PathResult { Found: false, Steps: empty, Cost: -1 };
+    }
+    const total: int32 = g.Width * g.Height;
+    const start: int32 = sy * g.Width + sx;
+    const goal: int32 = gy * g.Width + gx;
+    const gscore: List<int32> = List.New();
+    const parent: List<int32> = List.New();
+    const closed: List<bool> = List.New();
+    const open=NewFrontier(total);
+    var i: int32 = 0;
+    while (i < total) {
+        gscore.Push(2147483647); parent.Push(-1); closed.Push(false); i += 1;
+    }
+    gscore.Set(start, 0);
+    open.Offer(start,Heuristic(g.Width,start,goal) as int64);
+    while (open.Nodes.Len() > 0) {
+        const cur:int32=open.Pop();
+        if (cur == goal) {
+            const steps: List<int32> = List.New();
+            var c: int32 = cur;
+            while (c != -1) { steps.Push(c); c = parent.Get(c); }
+            // reverse
+            const rev: List<int32> = List.New();
+            var r: int32 = steps.Len() - 1;
+            while (r >= 0) { rev.Push(steps.Get(r)); r -= 1; }
+            return new PathResult { Found: true, Steps: rev, Cost: gscore.Get(goal) };
+        }
+        if (closed.Get(cur)) { continue; }
+        closed.Set(cur, true);
+        const cx: int32 = cur % g.Width;
+        const cy: int32 = cur / g.Width;
+        const dirs: [int32] = [1, 0, -1, 0, 0, 1, 0, -1];
+        var d: int32 = 0;
+        while (d < 8) {
+            const nx: int32 = cx + dirs[d];
+            const ny: int32 = cy + dirs[d + 1];
+            if (!IsBlocked(g,nx,ny)) {
+                const ni:int32=ny*g.Width+nx;
+                if (closed.Get(ni)) { d+=2;continue; }
+                const tentative: int32 = gscore.Get(cur) + 1;
+                if (tentative < gscore.Get(ni)) {
+                    parent.Set(ni, cur);
+                    gscore.Set(ni, tentative);
+                    open.Offer(ni,(tentative as int64)+(Heuristic(g.Width,ni,goal) as int64));
+                }
+            }
+            d += 2;
+        }
+    }
+    return new PathResult { Found: false, Steps: empty, Cost: -1 };
+}

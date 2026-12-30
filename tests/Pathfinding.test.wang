@@ -1,11 +1,11 @@
-import "../src/lib.wang" as pf;
+import "../src/Lib.wang" as Pathfinding;
 
 @Test
-fn finds_shortest_path_around_wall(){
-    let g = pf.NewGrid(6, 5);
+fn FindsShortestPathAroundWall(){
+    const g = Pathfinding.NewGrid(6, 5);
     var y: int32 = 0;
-    while (y < 4) { pf.SetBlocked(g, 3, y, true); y += 1; }
-    let r = pf.FindPath(g, 0, 0, 5, 0);
+    while (y < 4) { g.SetBlocked(3, y, true); y += 1; }
+    const r = Pathfinding.FindPath(g, 0, 0, 5, 0);
     Assert(r.Found);
     AssertEq(r.Cost, 13);
     AssertEq(r.Steps.Get(0), 0);
@@ -13,12 +13,64 @@ fn finds_shortest_path_around_wall(){
 }
 
 @Test
-fn blocked_endpoints_and_unreachable(){
-    let g = pf.NewGrid(4, 4);
-    pf.SetBlocked(g, 1, 0, true);
-    pf.SetBlocked(g, 0, 1, true);
-    let r = pf.FindPath(g, 0, 0, 3, 3);
+fn BlockedEndpointsAndUnreachable(){
+    const g = Pathfinding.NewGrid(4, 4);
+    g.SetBlocked(1, 0, true);
+    g.SetBlocked(0, 1, true);
+    const r = Pathfinding.FindPath(g, 0, 0, 3, 3);
     Assert(!r.Found);
     AssertEq(r.Cost, -1);
-    Assert(!pf.FindPath(g, 0, 0, 1, 0).Found);
+    Assert(!Pathfinding.FindPath(g, 0, 0, 1, 0).Found);
+}
+
+@Test
+fn CheckedGridBoundAndStableTie() {
+    const invalid=Pathfinding.NewGridWithBudget(2147483647,2147483647,100);
+    AssertEq(invalid.Blocked.Len(),0);
+    Assert(!Pathfinding.FindPath(invalid,0,0,0,0).Found);
+    const g=Pathfinding.NewGridWithBudget(3,3,9);
+    const p=Pathfinding.FindPath(g,0,0,2,2);
+    Assert(p.Found);AssertEq(p.Cost,4);
+    AssertEq(p.Steps.Get(0),0);AssertEq(p.Steps.Get(1),1);AssertEq(p.Steps.Get(4),8);
+    AssertEq(Pathfinding.FindPath(g,0,0,0,0).Cost,0);
+    Assert(!Pathfinding.FindPath(g,-1,0,2,2).Found);
+    const denied=Pathfinding.NewGridWithBudget(3,3,8);
+    AssertEq(denied.Blocked.Len(),0);
+}
+
+// Independent breadth-first distance oracle on small grids.
+fn Bfs(g:Pathfinding.Grid)->int32 {
+    const d:List<int32> =List.New();const q:List<int32> =List.New();
+    var i:int32=0;while(i<16){d.Push(-1);i+=1;}
+    d.Set(0,0);q.Push(0);var read:int32=0;
+    while(read<q.Len()){
+        const v:int32=q.Get(read);read+=1;
+        if(v==15){return d.Get(v);}
+        const dirs:[int32]=[1,0,-1,0,0,1,0,-1];
+        var k:int32=0;
+        while(k<8){
+            const x:int32=v%4+dirs[k];const y:int32=v/4+dirs[k+1];
+            if(!Pathfinding.IsBlocked(g,x,y)){
+                const n:int32=y*4+x;
+                if(d.Get(n)<0){d.Set(n,d.Get(v)+1);q.Push(n);}
+            }
+            k+=2;
+        }
+    }
+    return -1;
+}
+
+@Test
+fn IndexedHeapMatchesIndependentShortestPathOracle() {
+    var mask:int32=0;
+    while(mask<16){
+        const g=Pathfinding.NewGridWithBudget(4,4,16);
+        var bit:int32=1;var i:int32=0;
+        while(i<4){if((mask/bit)%2==1){g.SetBlocked(i,1,true);}bit*=2;i+=1;}
+        const result=Pathfinding.FindPath(g,0,0,3,3);
+        const expected:int32=Bfs(g);
+        AssertEq(result.Cost,expected);AssertEq(result.Found,expected>=0);
+        if(result.Found){AssertEq(result.Steps.Len(),expected+1);}
+        mask+=1;
+    }
 }
